@@ -2,11 +2,11 @@
 
 ## Report a problem
 
-[Open an issue](https://github.com/donaldtuttle/titanium-optics-workbench/issues) with the steps you took, what you expected, and what you saw. Include your browser and whether you used the live site or the offline HTML. For a color discrepancy, include your film settings or comparison JSON. For a material export issue, include your KeyShot version and any relevant Scripting console message.
+[Open an issue](https://github.com/donaldtuttle/titanium-optics-workbench/issues) with the steps you took, what you expected, and what you saw. Include your browser and whether you used the live site or the offline HTML. For a color discrepancy, include your film settings or comparison JSON.
 
 ## Run the editable source
 
-From the folder containing `index.html`, start a local server so the browser can load the Python builder template.
+From the folder containing `index.html`, start a local server to preview the editable source.
 
 **Windows**
 
@@ -26,7 +26,6 @@ Open [the local workbench](http://127.0.0.1:8000/). Press Ctrl+C in the terminal
 
 - For optics or display changes, run the [two-minute demo](README.md#try-it-in-two-minutes) and compare the HEX values and the 570 nm readings.
 - For changes that affect the standalone edition, update `Titanium-Optics-Workbench.html` alongside the editable source. Open the saved HTML directly, disconnect from the network, and try the feature again.
-- For KeyShot export changes, describe what you checked in the browser and what you tested inside KeyShot. If you tested a native package, include the Studio build and the outcome of re-importing it.
 
 Open a pull request against `main` with the change and the checks you ran.
 

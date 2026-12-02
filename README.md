@@ -12,13 +12,13 @@ How can the same 145 nm coating on titanium look gold or violet? Change the oxid
 2. Click the **2.00** film-index preset. The swatch turns gold (`#D6C168`). Tap near the rim of the ball to sample the finish at a steeper angle.
 3. Click **Reset**, then **Compare IOR 2.00 / 2.60** and **Probe largest change**. At 570 nm, the gold film reflects 58.1% of the light and the violet film reflects 3.3%. **Save comparison JSON** records both film recipes and their spectra.
 
-For a class without internet access, download the offline edition above and open the saved HTML file in a desktop browser. The shader ball, spectral comparison, KeyShot builder, and illustrated guide are all included.
+For a class without internet access, download the offline edition above and open the saved HTML file in a desktop browser. It includes the full simulation and the illustrated guide.
 
-## Take a finish into KeyShot
+## Save a result
 
-In **MLO export**, download the Python builder for your current film settings. On the first run in **KeyShot Studio 2026.3**, give it two independent Multi-Layer Optics materials with the same titanium substrate and named coating. Set one coating to **50 nm** and the other to **100 nm**, keeping everything else identical. The builder uses the pair to calibrate thickness and save a reusable profile.
-
-The browser preview and builder download work locally. Creating a native `.kmp` and re-importing it still need verification in KeyShot Studio 2026.3. The [illustrated guide](./Titanium-Optics-Workbench-User-Guide.pdf) walks through the material setup.
+- **Save ball PNG** saves a 768 × 768 shader-ball image with a transparent background for slides or a finish board.
+- **Save current film JSON** records the selected film settings, color values, and spectrum at 81 wavelengths from 380 to 780 nm.
+- **Save comparison JSON** saves both film recipes and spectra so you can compare the finishes after class.
 
 ## Contributing and reuse
 

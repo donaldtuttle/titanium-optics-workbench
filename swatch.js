@@ -1,4 +1,4 @@
-/* Visual swatch controls. Optical sweeps and KeyShot export consume the film model directly. */
+/* Visual swatch controls. The thickness sweep uses the original film. */
 (() => {
   "use strict";
   const el = id => document.getElementById(id);
