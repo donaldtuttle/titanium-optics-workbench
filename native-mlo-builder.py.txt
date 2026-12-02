@@ -1,0 +1,389 @@
+"""Titanium Optics Workbench | KeyShot Studio 2026.3 GUI material export.
+
+Run from KeyShot's Scripting window. With a workbench profile embedded, choose
+only an output folder. On first use, prepare two independent scene materials
+from the same unencrypted titanium-substrate MLO. Use one uniquely named
+dielectric coating in each, at 50 nm and 100 nm. Keep all other settings and
+names inside the specification identical. Select the two materials in the dialog.
+Use the intended titanium data in the base; the program preserves it verbatim.
+
+The script writes native specification text, the separate outside-index setting,
+and, on first use, a reusable workbench profile. It asks KeyShot to build a fresh
+scene material, read it back and save a .kmp. It never edits either reference.
+The optional smooth sphere OBJ is centered at the origin and spans 100 OBJ units.
+Import it in millimeters for a 100 mm sphere and apply the KMP in KeyShot.
+Studio reflections, view angle and display blending belong to the preview.
+
+API source: GUI help(lux), internal build 15.2.0.140, revision
+ac315d914f357965208314cde789fa4e314750e3, lux/KeyShot_lux_API.md and
+lux python material scripting guide and parameters/Material Multi-Layer Optics.txt
+https://github.com/donaldtuttle/Unofficial_KeyShot_Python/tree/ac315d914f357965208314cde789fa4e314750e3
+Full MLO string assignment and native package export require a local runtime check.
+"""
+import base64
+import json
+import math
+from decimal import Decimal
+from pathlib import Path
+from tempfile import mkdtemp
+from uuid import uuid4
+
+import lux
+
+SETTINGS = {"thickness": 145.0, "n": 2.6, "abbe": 0.0, "outside": 1.0}
+EMBEDDED_SPEC_B64 = ""
+SHADER = "lux_multilayer_thinfilm"
+
+
+def reject_constant(value):
+    raise ValueError("Non-finite native JSON constant: " + value)
+
+
+def unique_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("Duplicate native JSON key: " + key)
+        obj[key] = value
+    return obj
+
+
+# Read unknown numeric values at their native precision, including opaque IDs.
+DECODER = json.JSONDecoder(parse_float=Decimal, parse_int=Decimal,
+                           parse_constant=reject_constant, object_pairs_hook=unique_object)
+
+
+def parse(text):
+    if not isinstance(text, str):
+        raise ValueError("This build did not expose the native specification as text.")
+    return DECODER.decode(text.removeprefix("\ufeff"))
+
+
+def optical_layers(spec, count):
+    if not isinstance(spec, dict) or not isinstance(spec.get("layers"), list) or len(spec["layers"]) != count:
+        raise ValueError("Expected exactly one substrate and the requested number of coating layers.")
+    names = []
+    for layer in spec["layers"]:
+        if not isinstance(layer, dict):
+            raise ValueError("Invalid native layer record.")
+        name = layer.get("material")
+        if not isinstance(name, str) or not name or name == "layers" or name not in spec:
+            raise ValueError("Each layer must reference its own named native material definition.")
+        names.append(name)
+    base = spec[names[0]]
+    if not isinstance(base, (dict, list, str)) or not base:
+        raise ValueError("Expected an existing nonempty native substrate definition.")
+    if len(set(names)) != len(names):
+        raise ValueError("A coating must have a definition separate from the substrate.")
+    if count == 2:
+        film = spec[names[1]]
+        if not isinstance(film, dict) or set(film) != {"n", "abbe"} or not all(
+                isinstance(film[k], Decimal) and film[k].is_finite() for k in ("n", "abbe")):
+            raise ValueError("The coating needs its own simple numeric n/abbe dielectric definition.")
+        if film["n"] <= 0 or film["abbe"] < 0:
+            raise ValueError("The native coating contains invalid dielectric values.")
+    return names
+
+
+def differences(a, b, path=()):
+    """Yield changed leaves. Object-key order and equivalent JSON numbers can differ."""
+    if type(a) is not type(b):
+        yield path
+    elif isinstance(a, dict):
+        if a.keys() != b.keys():
+            yield path
+        else:
+            for key in a:
+                yield from differences(a[key], b[key], path + (key,))
+    elif isinstance(a, list):
+        if len(a) != len(b):
+            yield path
+        else:
+            for index, (left, right) in enumerate(zip(a, b)):
+                yield from differences(left, right, path + (index,))
+    elif a != b:
+        yield path
+
+
+def at_path(obj, path):
+    for part in path:
+        obj = obj[part]
+    return obj
+
+
+def skip_space(text, start):
+    while start < len(text) and text[start] in " \r\t\n":
+        start += 1
+    return start
+
+
+def token_span(text, path):
+    """Locate a validated JSON value without reserializing opaque fields."""
+    start = skip_space(text, int(text.startswith("\ufeff")))
+    for part in path:
+        is_object = text[start] == "{"
+        pos = skip_space(text, start + 1)
+        index = 0
+        while True:
+            key = index
+            if is_object:
+                key, pos = DECODER.raw_decode(text, pos)
+                pos = skip_space(text, skip_space(text, pos) + 1)
+            if key == part:
+                start = pos
+                break
+            _, end = DECODER.raw_decode(text, pos)
+            end = skip_space(text, end)
+            if text[end] != ",":
+                raise ValueError("Cannot locate the captured native field.")
+            pos = skip_space(text, end + 1)
+            index += 1
+    _, end = DECODER.raw_decode(text, start)
+    return start, end
+
+
+def calibrate(a_text, b_text, requested):
+    a, b = parse(a_text), parse(b_text)
+    names = optical_layers(a, 2)
+    optical_layers(b, 2)
+    changes = differences(a, b)
+    path = next(changes, None)
+    if not path or len(path) < 3 or path[:2] != ("layers", 1) or next(changes, None) is not None:
+        raise ValueError("The two captures must differ at exactly one numeric field inside layer 2.")
+    first, second = at_path(a, path), at_path(b, path)
+    if not all(isinstance(x, Decimal) and x.is_finite() and x > 0 for x in (first, second)):
+        raise ValueError("The changed layer field must hold a positive finite number.")
+    first_scale, second_scale = first / 50, second / 100
+    slope = (second - first) / 50
+    unit_tolerance = Decimal("1e-6")
+    if (slope <= 0 or abs(first_scale-second_scale) > unit_tolerance*max(first_scale, second_scale)
+            or abs(slope-first_scale) > 2*unit_tolerance*max(first_scale, slope)):
+        raise ValueError("The native field does not scale from 50 to 100 nm.")
+    # Match the browser's tolerance for float32 values printed by native software.
+    power = Decimal(10) ** second_scale.adjusted()
+    if second_scale/power > Decimal(10).sqrt():
+        power *= 10
+    scale = power if abs(second_scale-power) <= unit_tolerance*second_scale else second_scale
+    nm = Decimal(str(requested["thickness"]))
+    if nm == 0:
+        _, first_end = token_span(a_text, ("layers", 0))
+        _, second_end = token_span(a_text, ("layers", 1))
+        # Keep substrate text plus the unused named coating definition. Remove
+        # the separator and second layer, as in KeyShot's Delete Layer operation.
+        return a_text[:first_end] + a_text[second_end:]
+    values = {path: first if nm == 50 else second if nm == 100 else Decimal(format(scale * nm, ".15g")).normalize(),
+              (names[1], "n"): Decimal(str(requested["n"])),
+              (names[1], "abbe"): Decimal(str(requested["abbe"]))}
+    edits = [(token_span(a_text, leaf), str(value)) for leaf, value in values.items()
+             if value != at_path(a, leaf)]
+    text = a_text
+    for (start, end), replacement in sorted(edits, reverse=True):
+        text = text[:start] + replacement + text[end:]
+    return text
+
+
+def concrete(node, key, param_type):
+    p = node.getParameter(key)
+    if p is None or p.isPure() or p.getType() != param_type:
+        raise ValueError("This shader does not expose the required concrete parameter: " + key)
+    if node.getInputEdge(key) is not None:
+        raise ValueError("Expected an unconnected scalar/text parameter: " + key)
+    return p
+
+
+def surface_mlo(graph):
+    if graph is None:
+        raise ValueError("Could not open material graph.")
+    roots = graph.getMaterialNodes()
+    if not roots or len(roots) != 1:
+        raise ValueError("Select a single material rather than a multi-material.")
+    root = graph.getRoot()
+    if root is None:
+        raise ValueError("Missing material root.")
+    edge = root.getInputEdge("surface")
+    if edge is None or not edge.isEnabled():
+        raise ValueError("The material has no active surface shader.")
+    source = edge.getSourceNode()
+    matches = graph.getNodesFromType(SHADER)
+    if source is None or not matches or source.getID() not in [n.getID() for n in matches]:
+        raise ValueError("The active surface must be a Multi-Layer Optics shader.")
+    return source
+
+
+def read_spec(name):
+    node = surface_mlo(lux.getMaterialGraph(name))
+    text = concrete(node, "specification", lux.PARAMETER_TYPE_STRING).getValue()
+    if not isinstance(text, str):
+        raise ValueError("This build returned a non-string MLO specification for " + name)
+    return text
+
+
+def save_native(text, directory, name):
+    """Build a fresh surface graph; verify its native values before packaging it."""
+    names = lux.getSceneMaterials() or []
+    if name in names:
+        raise ValueError("Fresh material name already exists.")
+    lux.createSceneMaterial(name)
+    partial = directory / "building.kmp"
+    completed = False
+    try:
+        graph = lux.getMaterialGraph(name)
+        if graph is None or graph.getMaterialName() != name or graph.getRoot() is None:
+            raise RuntimeError("Could not resolve the fresh scene material.")
+        root = graph.getRoot()
+        node = graph.newNode(SHADER)
+        if node is None:
+            raise RuntimeError("This build could not create a native MLO node.")
+        concrete(node, "specification", lux.PARAMETER_TYPE_STRING).setValue(text)
+        concrete(node, "ior_out", lux.PARAMETER_TYPE_FLOAT).setValue(float(SETTINGS["outside"]))
+        previous = root.getInputEdge("surface")
+        if previous is not None:
+            graph.removeEdge(previous)
+        graph.newEdge(node, root, "surface")
+        assigned = surface_mlo(lux.getMaterialGraph(name))
+        resulting = concrete(assigned, "specification", lux.PARAMETER_TYPE_STRING).getValue()
+        if next(differences(parse(text), parse(resulting)), None) is not None:
+            raise RuntimeError("KeyShot changed the material specification on readback.")
+        outside = concrete(assigned, "ior_out", lux.PARAMETER_TYPE_FLOAT).getValue()
+        if not isinstance(outside, (float, int)) or not math.isclose(
+                outside, SETTINGS["outside"], rel_tol=1e-6, abs_tol=1e-7):
+            raise RuntimeError("Outside refractive index readback mismatch.")
+        lux.saveMaterialPackage(name, str(partial))
+        if not partial.is_file() or partial.stat().st_size == 0:
+            raise RuntimeError("KeyShot did not produce a nonempty KMP.")
+        target = directory / "Titanium-Film.kmp"
+        partial.rename(target)
+        completed = True
+        return target
+    finally:
+        if not completed:
+            if partial.is_file():
+                partial.unlink()
+            try:
+                lux.deleteMaterial(name)
+            except Exception as exc:
+                print("Could not remove the new temporary material", name, exc)
+
+
+def write_sphere(path):
+    """Smooth, closed Y-up sphere. No material or studio lighting is baked into it."""
+    segments, bands, radius = 64, 32, 50.0
+    normals = [(0.0, 1.0, 0.0)]
+    for band in range(1, bands):
+        phi = math.pi * band / bands
+        y, radial = math.cos(phi), math.sin(phi)
+        for segment in range(segments):
+            theta = math.tau * segment / segments
+            normals.append((radial * math.cos(theta), y, radial * math.sin(theta)))
+    normals.append((0.0, -1.0, 0.0))
+
+    # OBJ indices are one-based. Use unique pole vertices and a closed seam.
+    def ring(band, segment):
+        return 2 + (band - 1) * segments + segment % segments
+
+    with path.open("x", encoding="ascii", newline="\n") as obj:
+        obj.write("# Smooth sphere: 100 OBJ units in diameter. Choose millimeters for 100 mm.\n")
+        obj.write("# Apply Titanium-Film.kmp in KeyShot.\no Workbench_Shader_Ball\n")
+        for x, y, z in normals:
+            obj.write(f"v {radius*x:.9f} {radius*y:.9f} {radius*z:.9f}\n")
+        for x, y, z in normals:
+            obj.write(f"vn {x:.9f} {y:.9f} {z:.9f}\n")
+        obj.write("s 1\n")
+
+        def face(*corners):
+            obj.write("f " + " ".join(f"{index}//{index}" for index in corners) + "\n")
+
+        for segment in range(segments):
+            face(1, ring(1, segment+1), ring(1, segment))
+        for band in range(1, bands-1):
+            for segment in range(segments):
+                face(ring(band, segment), ring(band, segment+1),
+                     ring(band+1, segment+1), ring(band+1, segment))
+        for segment in range(segments):
+            face(ring(bands-1, segment), ring(bands-1, segment+1), len(normals))
+
+
+def read_choice(result, key, choices):
+    selection = result[key]
+    if not isinstance(selection, (tuple, list)) or len(selection) != 2 or selection[1] not in choices:
+        raise ValueError("Select each reference by its scene material name.")
+    return selection[1]
+
+
+def run():
+    if lux.isHeadless():
+        raise ValueError("Run this export from KeyShot Studio 2026.3's GUI Scripting window.")
+    if set(SETTINGS) != {"thickness", "n", "abbe", "outside"}:
+        raise ValueError("This file has incomplete workbench settings.")
+    for k, v in SETTINGS.items():
+        if type(v) not in (int, float) or not math.isfinite(v) or v < 0:
+            raise ValueError("Invalid finite nonnegative setting: " + k)
+    if SETTINGS["n"] <= 0 or SETTINGS["outside"] <= 0:
+        raise ValueError("Both refractive indices must be positive.")
+    controls = [(lux.DIALOG_LABEL, "Save a fresh MLO material, specification and separate shader settings.")]
+    names = []
+    if not EMBEDDED_SPEC_B64:
+        names = sorted(lux.getSceneMaterials() or [])
+        if len(names) < 2 or not all(isinstance(n, str) for n in names):
+            raise ValueError("First run needs two independent named MLO scene materials at 50 and 100 nm.")
+        controls.extend([
+            (lux.DIALOG_LABEL, "Select the SAME titanium-base stack with ONE dielectric film at the indicated thicknesses."),
+            ("a", lux.DIALOG_ITEM, "Reference with 50 nm film", names[0], names),
+            ("b", lux.DIALOG_ITEM, "Reference with 100 nm film", names[1], names),
+        ])
+    controls.append(("sphere", lux.DIALOG_CHECK, "Include smooth shader-ball mesh (.obj)", True))
+    controls.append(("folder", lux.DIALOG_FOLDER, "Save into a new subfolder of", ""))
+    opts = lux.getInputDialog(title="Export titanium MLO from the workbench", values=controls)
+    if not opts:
+        print("Cancelled.")
+        return
+    chosen = opts.get("folder")
+    if not isinstance(chosen, str) or not chosen or not Path(chosen).is_absolute() or not Path(chosen).is_dir():
+        raise ValueError("Choose an existing output directory.")
+    profile = None
+    if EMBEDDED_SPEC_B64:
+        text = base64.b64decode(EMBEDDED_SPEC_B64, validate=True).decode("utf-8")
+    else:
+        a, b = read_choice(opts, "a", names), read_choice(opts, "b", names)
+        if a == b:
+            raise ValueError("Select different scene materials for the two film thicknesses.")
+        a_text, b_text = read_spec(a), read_spec(b)
+        text = calibrate(a_text, b_text, SETTINGS)
+        profile = {"version": 1, "aText": a_text, "bText": b_text, "filmIndex": 1, "aNm": 50, "bNm": 100}
+    spec = parse(text)
+    film_count = 1 if SETTINGS["thickness"] == 0 else 2
+    names_in_spec = optical_layers(spec, film_count)
+    if film_count == 2:
+        film = spec[names_in_spec[1]]
+        if film["n"] != Decimal(str(SETTINGS["n"])) or film["abbe"] != Decimal(str(SETTINGS["abbe"])):
+            raise ValueError("The native coating definition disagrees with the workbench selection.")
+    thickness_tag = format(SETTINGS["thickness"], "g").replace(".", "p")
+    index_tag = format(SETTINGS["n"], ".2f").replace(".", "p")
+    directory = Path(mkdtemp(prefix=f"Titanium-{thickness_tag}nm-n{index_tag}-", dir=chosen))
+    print("Material export folder:", directory)
+    if opts.get("sphere"):
+        write_sphere(directory / "Shader-Ball.obj")
+        print("Shader-Ball.obj: choose millimeters on import for 100 mm, then apply the KMP.")
+    (directory / "MLO-specification.json").write_bytes(text.encode("utf-8"))
+    (directory / "MLO-settings.json").write_text(json.dumps({
+        "film_thickness_nm": SETTINGS["thickness"], "film_index": SETTINGS["n"],
+        "film_abbe": SETTINGS["abbe"], "ior_out": SETTINGS["outside"],
+        "substrate": names_in_spec[0]}, ensure_ascii=True, indent=2), encoding="utf-8")
+    if profile is not None:
+        (directory / "workbench-mlo-profile.json").write_text(json.dumps(profile, ensure_ascii=True), encoding="utf-8")
+    name = "Workbench Titanium " + str(SETTINGS["thickness"]) + " nm " + uuid4().hex
+    try:
+        package = save_native(text, directory, name)
+    except Exception as exc:
+        raise RuntimeError("Native KMP export failed: " + str(exc) +
+                           ". Use the specification in Edit Specification, then set Refractive Index Outside "
+                           "from MLO-settings.json. Output folder: " + str(directory)) from exc
+    print("Native material readback succeeded. KeyShot saved:", package)
+    print("New scene material:", name)
+
+
+if __name__ == "__main__":
+    try:
+        run()
+    except Exception as error:
+        print("Titanium workbench export stopped:", error)
