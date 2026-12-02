@@ -2,7 +2,9 @@
 
 Explore how a thin oxide film changes the color of titanium. Adjust the coating thickness, refractive index, or viewing angle and see the result on a swatch, a shader ball, and a reflectance graph.
 
-**For class:** [Download Titanium Optics Workbench](https://github.com/donaldtuttle/titanium-optics-workbench/raw/refs/heads/main/Titanium-Optics-Workbench.html), then open the saved HTML file in a desktop browser. The shader ball, spectral comparison, KeyShot builder, and illustrated guide work offline.
+**[Open Titanium Optics Workbench in your browser](https://donaldtuttle.github.io/titanium-optics-workbench/)**
+
+**For offline use:** [Download Titanium Optics Workbench](https://github.com/donaldtuttle/titanium-optics-workbench/raw/refs/heads/main/Titanium-Optics-Workbench.html), then open the saved HTML file in a desktop browser. The shader ball, spectral comparison, KeyShot builder, and illustrated guide work offline.
 
 [Read the illustrated guide](./Titanium-Optics-Workbench-User-Guide.pdf)
 
@@ -42,7 +44,7 @@ Open [the local workbench](http://127.0.0.1:8000/). Press Ctrl+C in the terminal
 
 ## Publish on GitHub Pages
 
-Put the extracted files, including `index.html` and `.nojekyll`, at the root of the `main` branch. In **Settings → Pages**, choose **Deploy from a branch**, then **main** and **/ (root)**. Save and wait for GitHub to show **Visit site**. The expected address for this repository is [Titanium Optics Workbench on GitHub Pages](https://donaldtuttle.github.io/titanium-optics-workbench/).
+This repository publishes the root of the `gh-pages` branch. To release an update, merge the tested changes from `main` into `gh-pages` and check the **pages build and deployment** run. For your own fork, select the publishing branch and **/ (root)** under **Settings → Pages → Deploy from a branch**.
 
 ## Optical data
 
